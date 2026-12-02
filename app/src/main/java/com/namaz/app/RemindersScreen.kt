@@ -42,6 +42,8 @@ internal fun RemindersScreen(group: String, onGroup: (String) -> Unit, onEdit: (
         }
     }
     val prayerEnabled = remember(revision) { ReminderPreferences.enabled(context, "Namaz vakitleri") }
+    val speakPrayer = remember(revision) { PrayerAnnouncer.speakEnabled(context) }
+    val reliability = rememberReliability()
     val daysEnabled = remember(revision) { ReminderPreferences.enabled(context, "Kandil ve bayramlar") }
     val journalEnabled = remember(revision) { ReminderPreferences.enabled(context, "İbadet takibi") }
     val enabled = remember(revision) { ReminderPreferences.prayers.associateWith { prefs.getBoolean(it, false) } }
@@ -49,7 +51,7 @@ internal fun RemindersScreen(group: String, onGroup: (String) -> Unit, onEdit: (
     val dayLead = remember(revision) { ReligiousDayReminders.leadDays(context) }
 
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Text("Hatırlatıcılar", style = MaterialTheme.typography.headlineLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) }
+        item { ScreenTitle("Hatırlatıcılar", "Namaz, dini günler ve rutin bildirimleri") }
         item {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("Namaz vakitleri", "Dini günler", "Kişisel rutinler").forEach { title ->
@@ -88,6 +90,19 @@ internal fun RemindersScreen(group: String, onGroup: (String) -> Unit, onEdit: (
                     if (value) { PrayerRefreshWork.refreshNow(context); requestPermission() }
                     else PrayerTimesService.cancelAll(context)
                 } }
+                item {
+                    ReminderToggle("Vakti sesli söyle", speakPrayer, prayerEnabled) {
+                        PrayerAnnouncer.setSpeakEnabled(context, it)
+                    }
+                    Text("Telefon sessizde değilse vakit girince “Öğle namazı vakti girdi” diye iki kez söyler.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                if (prayerEnabled) item {
+                    Text(if (reliability.issues == 0) "Bildirim güvenilirliği: her şey hazır" else "Bildirim güvenilirliği",
+                        style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(8.dp))
+                    ReliabilityChecklist(reliability, large = false) { requestPermission() }
+                }
                 enabled.forEach { (name, set) -> item {
                     ReminderToggle(name, set, prayerEnabled) {
                         prefs.edit().putBoolean(name, it).apply()
@@ -145,7 +160,8 @@ internal fun RemindersScreen(group: String, onGroup: (String) -> Unit, onEdit: (
             OutlinedButton(onClick = {
                 if (ReminderNotifications.canNotify(context)) {
                     ReminderNotifications.scheduleTest(context)
-                    testStatus = "Test bildirimi yaklaşık bir dakika içinde gelir."
+                    testStatus = if (reliability.issues == 0) "Sesli test bildirimi bir dakika sonra gelir."
+                        else "Test bildirimi yaklaşık bir dakika içinde gelir. Gelmezse yukarıdaki ayarları kontrol edin."
                 } else requestPermission()
             }) { Text("Test bildirimi planla") }
             if (testStatus.isNotBlank()) Text(testStatus, style = MaterialTheme.typography.bodySmall)
