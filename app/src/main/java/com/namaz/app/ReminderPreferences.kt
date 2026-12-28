@@ -5,13 +5,6 @@ import android.content.Context
 /** Shared persistent settings used by Settings and Reminders screens. */
 object ReminderPreferences {
     private const val STORE = "prayer_reminder_preferences"
-    val categories = listOf(
-        "Namaz vakitleri",
-        "Kandil ve bayramlar",
-        "Cuma hatırlatması",
-        "Ramazan sahur ve iftar",
-        "İbadet takibi"
-    )
     val prayers = listOf("İmsak", "Öğle", "İkindi", "Akşam", "Yatsı")
     fun enabled(context: Context, category: String): Boolean =
         context.getSharedPreferences(STORE, Context.MODE_PRIVATE)

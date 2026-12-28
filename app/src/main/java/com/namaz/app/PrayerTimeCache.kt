@@ -9,11 +9,19 @@ import java.time.LocalTime
 /** Stores only successfully parsed daily times, keyed by city and date. */
 object PrayerTimeCache {
     private const val STORE = "prayer_time_cache"
+    private val zone = java.time.ZoneId.of("Europe/Istanbul")
+
     fun save(context: Context, city: String, date: LocalDate, times: Map<String, LocalDateTime>) {
         val json = JSONObject()
         times.forEach { (name, value) -> json.put(name, value.toLocalTime().toString()) }
-        context.getSharedPreferences(STORE, Context.MODE_PRIVATE).edit()
-            .putString("${city.lowercase(java.util.Locale.ROOT)}_$date", json.toString()).apply()
+        val store = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
+        val editor = store.edit()
+        // Past days are never shown again; drop them so the store does not grow forever.
+        store.all.keys.filter { key ->
+            runCatching { LocalDate.parse(key.substringAfterLast('_')) }.getOrNull()
+                ?.isBefore(LocalDate.now(zone).minusDays(1)) == true
+        }.forEach(editor::remove)
+        editor.putString("${city.lowercase(java.util.Locale.ROOT)}_$date", json.toString()).apply()
     }
 
     fun read(context: Context, city: String, date: LocalDate): Map<String, LocalDateTime>? {

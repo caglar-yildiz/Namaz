@@ -4,8 +4,6 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.os.Build
-import android.os.SystemClock
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -72,26 +70,39 @@ object PrayerTimesService {
         }
     }
 
+    /**
+     * Plans today's and tomorrow's reminders. Each day falls back to its cached times, so one
+     * unavailable day never blocks the other. Throws after planning if a day is still missing,
+     * so the worker retries it.
+     */
     fun scheduleNextDay(context: Context, city: String): Int {
-        val today = LocalDate.now(zone)
+        val plan = resolveDays(planDates(), { PrayerTimeCache.read(context, city, it) }) { date ->
+            fetch(date, city).also { PrayerTimeCache.save(context, city, date, it) }
+        }
+        // Nothing usable: preserve whatever is already scheduled.
+        if (plan.times.isEmpty()) throw checkNotNull(plan.failure)
+        val scheduled = schedule(context, plan.times)
+        plan.failure?.let { throw it }
+        return scheduled
+    }
+
+    /** Restores reminders without a network, e.g. after a reboot cleared every alarm. */
+    fun scheduleFromCache(context: Context, city: String): Int {
+        val times = resolveDays(planDates(), { PrayerTimeCache.read(context, city, it) }, null).times
+        return if (times.isEmpty()) 0 else schedule(context, times)
+    }
+
+    private fun planDates(): List<LocalDate> = LocalDate.now(zone).let { listOf(it, it.plusDays(1)) }
+
+    @Synchronized
+    private fun schedule(context: Context, days: Map<LocalDate, Map<String, LocalDateTime>>): Int {
         val prefs = context.getSharedPreferences("prayer_reminder_preferences", Context.MODE_PRIVATE)
         val manager = context.getSystemService(AlarmManager::class.java)
         val category = ReminderPreferences.enabled(context, "Namaz vakitleri")
         var scheduled = 0
-        // Fetch first: on network failure, preserve existing alarms.
-        val fetched = if (category) (0..1).associateWith { offset ->
-            val date = today.plusDays(offset.toLong())
-            try {
-                fetch(date, city).also { PrayerTimeCache.save(context, city, date, it) }
-            } catch (failure: Exception) {
-                PrayerTimeCache.read(context, city, date) ?: throw failure
-            }
-        } else emptyMap()
         // Date-stable IDs prevent midnight collisions.
         cancelAll(context)
-        for (dayOffset in 0..1) {
-            val date = today.plusDays(dayOffset.toLong())
-            val times = fetched[dayOffset] ?: emptyMap()
+        for ((date, times) in days) {
             names.keys.forEachIndexed { index, name ->
                 val requestId = requestId(date, index)
                 val intent = Intent(context, ReminderReceiver::class.java)
@@ -122,4 +133,25 @@ object PrayerTimesService {
         }
         return scheduled
     }
+}
+
+internal class DayPlan(val times: Map<LocalDate, Map<String, LocalDateTime>>, val failure: Exception?)
+
+/** Prefers fresh times, then cached ones. A null [fetch] means cache only. */
+internal fun resolveDays(
+    dates: List<LocalDate>,
+    cached: (LocalDate) -> Map<String, LocalDateTime>?,
+    fetch: ((LocalDate) -> Map<String, LocalDateTime>)?
+): DayPlan {
+    var failure: Exception? = null
+    val times = linkedMapOf<LocalDate, Map<String, LocalDateTime>>()
+    for (date in dates) {
+        val day = if (fetch == null) cached(date) else try {
+            fetch(date)
+        } catch (error: Exception) {
+            cached(date).also { if (it == null) failure = error }
+        }
+        if (day != null) times[date] = day
+    }
+    return DayPlan(times, failure)
 }
